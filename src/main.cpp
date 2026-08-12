@@ -1,7 +1,6 @@
 #include <Arduino.h>
 #include <Adafruit_NeoPixel.h>
 
-//  CẤU HÌNH PHẦN CỨNG
 #define LED_DAY_PIN    27   
 #define LED_VONG_PIN   26   
 #define BUTTON_PIN     4    
@@ -11,7 +10,20 @@
 Adafruit_NeoPixel stripDay(NUM_LEDS_DAY, LED_DAY_PIN, NEO_GRB + NEO_KHZ800);
 Adafruit_NeoPixel stripVong(NUM_LEDS_VONG, LED_VONG_PIN, NEO_GRB + NEO_KHZ800);
 
-// mode
+unsigned long lastUpdate = 0;
+unsigned long stateStartTime = 0;
+unsigned long lastColorChange = 0;
+unsigned long lastStrobe = 0;
+unsigned long debouncetime = 0;
+bool strobeState = false;
+bool lastButtonState = HIGH;
+int colorToggle = 0;
+int currentColorIdx = 0;
+int breathLevel = 0;
+int breathDir = 5; 
+const unsigned long debouncedelay = 50;
+uint16_t currentHue = 0;
+
 enum EffectState { 
   WAIT_MODE, INTRO_MODE, LYRICS_FAST, LYRICS_FAST2, 
   LYRICS_FAST3, LYRICS_FAST4, LYRICS_FINAL,
@@ -19,15 +31,7 @@ enum EffectState {
   B2_PHASE_1, B2_PHASE_2, B2_PHASE_3, B2_PHASE_4,
   B2_PHASE_5, B2_PHASE_6, B2_PHASE_7 
 };
-
 EffectState state = WAIT_MODE;
-unsigned long lastUpdate = 0;
-unsigned long stateStartTime = 0;
-unsigned long lastColorChange = 0;
-unsigned long lastStrobe = 0;
-bool strobeState = false;
-bool lastButtonState = HIGH;
-int colorToggle = 0;
 
 uint32_t introColors[] = {
   stripDay.Color(0, 255, 0),   
@@ -36,10 +40,60 @@ uint32_t introColors[] = {
   stripDay.Color(0, 255, 255)  
 };
 
-int currentColorIdx = 0;
-int breathLevel = 0;
-int breathDir = 5; 
-uint16_t currentHue = 0;
+void effectAlternating();
+void effectRGBSplit(int speed);
+void effectSimultaneousBreath();
+void effectLyrics(int colorSpeed, int updateSpeed, int flowStep);
+void effectStrobeAndChange(int colorInterval, int strobeInterval);
+void effectFastWave(int speed);
+void effectFastChase(int speed);
+void effectRadiantRainbow(int speed);
+void effectBeatStrobe(uint32_t color, int speed);
+void effectFastChaseDouble(int speed);
+void effectSparkle(uint32_t baseColor, int speed);
+void effectFire(int speed);
+void effectMegaBounce(int speed);
+
+struct Step 
+{
+  void (*effect)(void);
+  unsigned long duration;
+  EffectState nextState;
+};
+void runlyrics1(){effectLyrics(800, 800, 6);}
+void runLyrics2() { effectLyrics(400, 400, 6); }
+void runLyrics3() { effectLyrics(200, 200, 8); }
+void runLyrics4() { effectLyrics(50, 50, 10); }
+void runStrobeChange() { effectStrobeAndChange(1000, 150); }
+void runFastWave() { effectFastWave(40); }
+void runFastChase() { effectFastChase(30); }
+void runRadiantEnd() { effectRadiantRainbow(5); }
+void runBeatStrobe() { effectBeatStrobe(stripDay.Color(255, 0, 0), 100); }
+void runFastChaseDouble() { effectFastChaseDouble(40); }
+void runSparkle() { effectSparkle(stripDay.Color(0, 0, 255), 30); }
+void runFire() { effectFire(60); }
+void runRGBSplit() { effectRGBSplit(80); }
+void runMegaBounce() { effectMegaBounce(30); }
+void runRadiantEnd2() { effectRadiantRainbow(2); }
+
+Step songscript[] = {
+  {effectSimultaneousBreath, 5300, LYRICS_FAST},
+  {runlyrics1, 15000 , LYRICS_FAST2},
+  { runLyrics2,               7000,  LYRICS_FAST3 },
+  { runLyrics3,               4000,  LYRICS_FAST4 },
+  { runLyrics4,               6000,  LYRICS_FINAL },
+  { runStrobeChange,          6500,  FINAL_EFFECT_1 },
+  { runFastWave,              6500,  FINAL_EFFECT_2 },
+  { runFastChase,             14500, RADIANT_END },
+  { runRadiantEnd,            22000, B2_PHASE_1 },
+  { runBeatStrobe,            11000, B2_PHASE_2 },
+  { runFastChaseDouble,       5500,  B2_PHASE_3 },
+  { runSparkle,               6000,  B2_PHASE_4 },
+  { runFire,                  11500, B2_PHASE_5 },
+  { runRGBSplit,              12000, B2_PHASE_6 },
+  { runMegaBounce,            11000, B2_PHASE_7 },
+  { runRadiantEnd2,           30000, WAIT_MODE }
+};
 
 void setup() {
   pinMode(BUTTON_PIN, INPUT_PULLUP);
@@ -52,10 +106,15 @@ void setup() {
   stripVong.show();
 }
 
-void loop() {
-  bool reading = digitalRead(BUTTON_PIN);
 
-  if (lastButtonState == HIGH && reading == LOW) {
+
+void loop(){
+  bool reading = digitalRead(BUTTON_PIN);
+  if(reading != lastButtonState){
+    debouncetime = millis();
+  }
+  if(millis() - debouncetime > debouncedelay){
+    if(reading == LOW && lastButtonState == HIGH){
     state = INTRO_MODE;
     stateStartTime = millis();
     lastUpdate = millis();
@@ -66,32 +125,45 @@ void loop() {
     currentHue = 0;
     stripDay.clear();
     stripVong.clear();
-    delay(200); 
+    }
   }
   lastButtonState = reading;
 
-  switch (state) {
-    case WAIT_MODE:      effectAlternating(); break;
-    case INTRO_MODE:     effectSimultaneousBreath(); if (millis() - stateStartTime >= 5300) { state = LYRICS_FAST; stateStartTime = millis(); } break;
-    case LYRICS_FAST:    effectLyrics(800, 800, 6); if (millis() - stateStartTime >= 15000) { state = LYRICS_FAST2; stateStartTime = millis(); } break;
-    case LYRICS_FAST2:   effectLyrics(400, 400, 6); if (millis() - stateStartTime >= 7000) { state = LYRICS_FAST3; stateStartTime = millis(); } break;
-    case LYRICS_FAST3:   effectLyrics(200, 200, 8); if (millis() - stateStartTime >= 4000) { state = LYRICS_FAST4; stateStartTime = millis(); } break;
-    case LYRICS_FAST4:   effectLyrics(50, 50, 10); if (millis() - stateStartTime >= 6000) { state = LYRICS_FINAL; stateStartTime = millis(); } break;
-    case LYRICS_FINAL:   effectStrobeAndChange(1000, 150); if (millis() - stateStartTime >= 6500) { state = FINAL_EFFECT_1; stateStartTime = millis(); } break;
-    case FINAL_EFFECT_1: effectFastWave(40); if (millis() - stateStartTime >= 6500) { state = FINAL_EFFECT_2; stateStartTime = millis(); } break;
-    case FINAL_EFFECT_2: effectFastChase(30); if (millis() - stateStartTime >= 14500) { state = RADIANT_END; stateStartTime = millis(); } break;
-    case RADIANT_END:    effectRadiantRainbow(5); if (millis() - stateStartTime >= 22000) { state = B2_PHASE_1; stateStartTime = millis(); } break;
-    case B2_PHASE_1:     effectBeatStrobe(stripDay.Color(255, 0, 0), 100); if (millis() - stateStartTime >= 11000) { state = B2_PHASE_2; stateStartTime = millis(); } break;
-    case B2_PHASE_2:     effectFastChaseDouble(40); if (millis() - stateStartTime >= 5500) { state = B2_PHASE_3; stateStartTime = millis(); } break;
-    case B2_PHASE_3:     effectSparkle(stripDay.Color(0, 0, 255), 30); if (millis() - stateStartTime >= 6000) { state = B2_PHASE_4; stateStartTime = millis(); } break;
-    case B2_PHASE_4:     effectFire(60); if (millis() - stateStartTime >= 11500) { state = B2_PHASE_5; stateStartTime = millis(); } break;
-    case B2_PHASE_5:     effectRGBSplit(80); if (millis() - stateStartTime >= 12000) { state = B2_PHASE_6; stateStartTime = millis(); } break;
-    case B2_PHASE_6:     effectMegaBounce(30); if (millis() - stateStartTime >= 11000) { state = B2_PHASE_7; stateStartTime = millis(); } break;
-    case B2_PHASE_7:     effectRadiantRainbow(2); if (millis() - stateStartTime >= 30000) { state = WAIT_MODE; } break;
+  switch (state)
+  {
+  case WAIT_MODE:
+     effectAlternating();
+    break;
+  
+  default:{
+    int stepIdx = state - INTRO_MODE; 
+    
+    // 1. Chạy hiệu ứng tương ứng trong mảng
+    songscript[stepIdx].effect(); 
+    
+    if (millis() - stateStartTime >= songscript[stepIdx].duration) {
+      state = songscript[stepIdx].nextState;
+      stateStartTime = millis();
   }
+    break;
+    }
+  
+}
 }
 
-// Hieu ung led
+void effectAlternating() {
+  if (millis() - lastUpdate > 1000) { 
+    lastUpdate = millis();
+    for (int i = 0; i < NUM_LEDS_DAY; i++) {
+      stripDay.setPixelColor(i, ((i + colorToggle) % 2 == 0) ? stripDay.Color(150, 150, 0) : stripDay.Color(0, 0, 150));
+    }
+    for (int i = 0; i < NUM_LEDS_VONG; i++) {
+      stripVong.setPixelColor(i, ((i + colorToggle) % 2 == 0) ? stripVong.Color(150, 150, 0) : stripVong.Color(0, 0, 150));
+    }
+    stripDay.show(); stripVong.show();
+    colorToggle = !colorToggle;
+  }
+}
 
 void effectRGBSplit(int speed) {
   if (millis() - lastUpdate > speed) {
@@ -117,19 +189,6 @@ void effectRGBSplit(int speed) {
   }
 }
 
-void effectAlternating() {
-  if (millis() - lastUpdate > 1000) { 
-    lastUpdate = millis();
-    for (int i = 0; i < NUM_LEDS_DAY; i++) {
-      stripDay.setPixelColor(i, ((i + colorToggle) % 2 == 0) ? stripDay.Color(150, 150, 0) : stripDay.Color(0, 0, 150));
-    }
-    for (int i = 0; i < NUM_LEDS_VONG; i++) {
-      stripVong.setPixelColor(i, ((i + colorToggle) % 2 == 0) ? stripVong.Color(150, 150, 0) : stripVong.Color(0, 0, 150));
-    }
-    stripDay.show(); stripVong.show();
-    colorToggle = !colorToggle;
-  }
-}
 
 void effectSimultaneousBreath() {
   if (millis() - lastUpdate > 20) {
@@ -147,6 +206,8 @@ void effectSimultaneousBreath() {
     }
   }
 }
+
+
 
 void effectLyrics(int colorSpeed, int updateSpeed, int flowStep) {
   static uint16_t flowOffset = 0;
@@ -166,6 +227,7 @@ void effectLyrics(int colorSpeed, int updateSpeed, int flowStep) {
   }
 }
 
+
 void effectStrobeAndChange(int colorInterval, int strobeInterval) {
   if (millis() - lastColorChange > colorInterval) { lastColorChange = millis(); currentHue += 10000; }
   if (millis() - lastStrobe > strobeInterval) {
@@ -181,6 +243,7 @@ void effectStrobeAndChange(int colorInterval, int strobeInterval) {
     stripDay.show(); stripVong.show();
   }
 }
+
 
 void effectFastWave(int speed) {
   static uint16_t offset = 0;
@@ -200,6 +263,7 @@ void effectFastWave(int speed) {
   }
 }
 
+
 void effectFastChase(int speed) {
   static int pos = 0;
   if (millis() - lastUpdate > speed) {
@@ -212,6 +276,7 @@ void effectFastChase(int speed) {
     pos = (pos + 1) % NUM_LEDS_DAY;
   }
 }
+
 
 void effectRadiantRainbow(int speed) {
   static uint16_t hueOffset = 0; 
@@ -252,6 +317,7 @@ void effectBeatStrobe(uint32_t color, int speed) {
   }
 }
 
+
 void effectFastChaseDouble(int speed) {
   static int pos = 0;
   if (millis() - lastUpdate > speed) {
@@ -278,6 +344,7 @@ void effectSparkle(uint32_t baseColor, int speed) {
     stripDay.show(); stripVong.show();
   }
 }
+
 
 void effectFire(int speed) {
   if (millis() - lastUpdate > speed) {
