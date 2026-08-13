@@ -17,6 +17,7 @@ unsigned long lastStrobe = 0;
 unsigned long debouncetime = 0;
 bool strobeState = false;
 bool lastButtonState = HIGH;
+bool ButtonState = HIGH;
 int colorToggle = 0;
 int currentColorIdx = 0;
 int breathLevel = 0;
@@ -114,7 +115,9 @@ void loop(){
     debouncetime = millis();
   }
   if(millis() - debouncetime > debouncedelay){
-    if(reading == LOW && lastButtonState == HIGH){
+    if(reading != ButtonState){
+      ButtonState = reading;
+    if( ButtonState == LOW ){
     state = INTRO_MODE;
     stateStartTime = millis();
     lastUpdate = millis();
@@ -127,6 +130,7 @@ void loop(){
     stripVong.clear();
     }
   }
+}
   lastButtonState = reading;
 
   switch (state)
