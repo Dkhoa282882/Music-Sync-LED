@@ -179,7 +179,7 @@ void effectRGBSplit(int speed) {
       stripDay.setPixelColor(i, ((i / 5) % 2 == 0) ? (strobeState ? c1 : c2) : (strobeState ? c2 : c1));
     }
     
-    // LED Vòng: Chia cụm 4 bóng (Vì 16 chia hết cho 4 sẽ tạo ra 4 mảng đối xứng đẹp)
+   
     for (int i = 0; i < NUM_LEDS_VONG; i++) {
       stripVong.setPixelColor(i, ((i / 4) % 2 == 0) ? (strobeState ? c1 : c2) : (strobeState ? c2 : c1));
     }
